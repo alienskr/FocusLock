@@ -1,0 +1,25 @@
+# Local design experiments, prototypes and previous binaries
+/src/
+/motion/
+/preview/
+/windows/
+/*.html
+/*.mjs
+/*.py
+/*.local.md
+/desktop/assets.mjs
+*.zip
+*.sha256
+*.exe
+*.dll
+*.pdb
+*.sqlite*
+*.db
+*.log
+obj/
+bin/
+.vs/
+.vscode/
+*.user
+.env*
+Thumbs.db
