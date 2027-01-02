@@ -21,7 +21,7 @@ try {
   $ico.Save($st); $st.Dispose();$ico.Dispose();$g.Dispose();$bm.Dispose()
   $assemblyName=if($FloatPreview){'FloatPreview'}else{'FocusLock'}
   $argsList=@('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001','/win32manifest:app.manifest','/win32icon:obj/focus.ico',
-   '/r:System.Xaml.dll,System.Xml.Linq.dll,System.Web.Extensions.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Net.Http.dll',
+   '/r:System.Xaml.dll,System.Xml.Linq.dll,System.Web.Extensions.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Net.Http.dll,Microsoft.CSharp.dll',
    "/r:$fx\WPF\PresentationFramework.dll","/r:$fx\WPF\PresentationCore.dll","/r:$fx\WPF\WindowsBase.dll",
    '/resource:Scrollbars.xaml,Scrollbars.xaml','/resource:assets/art.xml,art',"/resource:obj/FocusLock.g.resources,$assemblyName.g.resources",'/resource:../LICENSE,LICENSE','/resource:assets/Saira-OFL.txt,Saira-OFL.txt')
   $out=Join-Path $OutputDirectory 'FocusLock.exe'

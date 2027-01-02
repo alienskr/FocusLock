@@ -124,10 +124,17 @@ namespace FocusLock {
             Pump(130);
             Assert(plans.VerticalOffset<plans.ScrollableHeight,"wheel scrolls upward from end");
         }
-        main.PreviewPicker();Pump(500);
+        main.PreviewPicker();Pump(100);
+        var sheet=Find<DialogLayer>(main).Single();
+        if(SystemParameters.ClientAreaAnimation)Assert(sheet.Opacity>0&&sheet.Opacity<1,"picker slides in");
+        Pump(400);
         var style=Application.Current.Resources[typeof(ScrollBar)];
         Assert(Find<ScrollBar>(main).Count(s=>s.IsVisible&&s.Style==style)==3,"picker uses themed scrollbar");
-        Click(main,"取消");
+        var dismiss=Find<Button>(main).Single(b=>AutomationProperties.GetName(b)=="取消");
+        dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump(100);
+        if(SystemParameters.ClientAreaAnimation)Assert(sheet.Parent!=null&&sheet.Opacity>0&&sheet.Opacity<1,"picker slides out");
+        Pump(230);
+        Assert(sheet.Parent==null,"picker removed after exit");
         Click(main,"限制清单");
         Assert(Find<ScrollBar>(main).Any(s=>s.IsVisible&&s.Style==style),"app manager uses themed scrollbar");
         Click(main,"专注记录");
@@ -137,33 +144,125 @@ namespace FocusLock {
         db.Data.Apps.RemoveRange(appCount,5);
         db.Data.Dark=false;main.page=0;main.Draw(false);Pump(160);
     }
+    static void Tap(QuickWindow window,Point point,int count=1){
+        window.BeginClick(point,count);
+        window.EndClick(point,false);
+    }
+    static void QuickChecks(){
+        int starts=0,opens=0;
+        var window=new QuickWindow(()=>starts++,()=>opens++,delegate{},delegate{});
+        try{
+            var area=System.Windows.Forms.Screen.PrimaryScreen.WorkingArea;
+            foreach(int layout in new[]{1,2,3,4}){
+                int style=Math.Min(3,layout);
+                bool left=layout==4;
+                window.Sync(style,"测试",1500,false,0,left?area.Left:area.Right-1,area.Top+100,false);
+                window.UpdateLayout();
+                var face=(QuickFace)window.Content;
+                var body=style==1?new Point(65,24):style==2?new Point(44,54):new Point(left?16:156,22);
+                var play=style==1?new Point(140,23):style==2?new Point(44,31):new Point(left?147:113,33);
+                if(style==3){
+                    face.Expand(false,false);
+                    Assert(face.OnLeft==left&&face.Hit(body)==QuickHit.Body&&face.Hit(play)!=QuickHit.Action,"folded tab is not play "+layout);
+                    face.Expand(true,false);
+                    Assert(face.Hit(new Point(left?80:50,31))==QuickHit.Body,"drawer text is not play "+layout);
+                }
+                Assert(face.Hit(play)==QuickHit.Action&&face.Hit(body)==QuickHit.Body,"distinct play and body targets "+layout);
+                Tap(window,body);
+                Assert(starts==0&&opens==0,"single body click ignored "+layout);
+                Tap(window,body,2);
+                Assert(starts==0&&opens==1,"double click only opens "+layout);
+                window.BeginClick(play,1);window.EndClick(body,false);
+                window.BeginClick(body,1);window.EndClick(play,false);
+                window.BeginClick(play,1);window.EndClick(play,true);
+                Tap(window,body);window.BeginClick(body,2);window.EndClick(body,true);
+                Assert(starts==0&&opens==1,"crossing targets and dragging do nothing "+layout);
+                Tap(window,play);Tap(window,play,2);
+                Assert(starts==1&&opens==1,"play fires just once "+layout);
+                window.Hide();starts=opens=0;
+            }
+        }finally{window.Destroy();}
+    }
+    static void CheckLockButtons(Shield shield,bool soft){
+        var controls=Find<Button>(shield).Where(b=>b.IsVisible).ToDictionary(b=>AutomationProperties.GetName(b));
+        Button back=controls["返回专注"],close=controls["关闭"];
+        Assert(Canvas.GetTop(back)==Canvas.GetTop(close)&&Canvas.GetLeft(back)+back.Width<Canvas.GetLeft(close)
+            &&Canvas.GetLeft(close)+close.Width<=((Surface)close.Parent).ActualWidth,"close beside return within footer");
+        if(soft)Assert(Canvas.GetLeft(controls["放行一次"])+controls["放行一次"].Width<Canvas.GetLeft(back),"permit stays separate from return");
+    }
     static void UpdateChecks(Dashboard main){
-        const string next="{\"tag_name\":\"v0.1.10\",\"assets\":[{\"name\":\"FocusLock-0.1.10-win-x64.zip\",\"state\":\"uploaded\",\"browser_download_url\":\"https://example.invalid/file\"}]}";
+        var future=new Version(Updates.Current.Major,Updates.Current.Minor,Updates.Current.Build+1);
+        string next="{\"tag_name\":\"v"+future+"\",\"assets\":[{\"name\":\"FocusLock-"+future+"-win-x64.zip\",\"state\":\"uploaded\",\"browser_download_url\":\"https://example.invalid/file\"}]}";
         var newer=Updates.Parse(next);
-        Assert(newer.Version>new Version(0,1,9)&&newer.Download=="https://github.com/alienskr/FocusLock/releases/download/v0.1.10/FocusLock-0.1.10-win-x64.zip","numeric release ordering and fixed repository link");
+        Assert(newer.Version>Updates.Current&&newer.Download=="https://github.com/alienskr/FocusLock/releases/download/v"+future+"/FocusLock-"+future+"-win-x64.zip","numeric release ordering and fixed repository link");
         Assert(Updates.Parse("{\"tag_name\":\"v0.2.0\"}").Download==null,"missing archive falls back to release page");
         foreach(var bad in new[]{"{\"tag_name\":\"v1.0.0\",\"draft\":true}","{\"tag_name\":\"v1.0.0\",\"prerelease\":true}","{\"tag_name\":\"v1.0.0/invalid\"}"}){
             try{Updates.Parse(bad);throw new Exception("invalid release accepted");}catch(InvalidDataException){}
         }
         Assert(true,"drafts, pre-releases and invalid tags ignored");
         var delayed=new TaskCompletionSource<Updates>();
-        CancellationToken token=CancellationToken.None;
-        main.fetchUpdate=t=>{token=t;return delayed.Task;};
-        Click(main,"设置");Click(main,"检查更新");Click(main,"取消");
-        delayed.SetResult(newer);Pump(100);
-        Assert(token.IsCancellationRequested&&!Find<Button>(main).Any(b=>AutomationProperties.GetName(b)=="下载新版 ZIP"),"cancelled check does not reopen a dialog");
-        main.fetchUpdate=t=>Task.FromResult(newer);
-        Click(main,"设置");Click(main,"检查更新");
-        Assert(Find<Button>(main).Any(b=>AutomationProperties.GetName(b)=="下载新版 ZIP"),"new releases offer download");
-        Snapshot(Find<Surface>(main).First(s=>s.Width==508&&s.Height==278),"update-found",508,278);
-        Click(main,"关闭");
+        main.fetchUpdate=t=>delayed.Task;
+        Click(main,"设置");
+        var settings=Find<DialogLayer>(main).Single();
+        var button=Find<Button>(main).Single(b=>AutomationProperties.GetName(b)=="检查更新");
+        Click(main,"检查更新");
+        Assert(!button.IsEnabled&&AutomationProperties.GetName(button)=="检查中…"&&Find<DialogLayer>(main).Single()==settings,"inline loading, no second dialog");
+        Snapshot(settings.Card,"update-loading",516,486);
+        var done=Find<Button>(main).Single(b=>AutomationProperties.GetName(b)=="完成");
+        done.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if(SystemParameters.ClientAreaAnimation){
+            Assert(settings.Parent!=null,"settings stays mounted during exit");
+            Pump(85);
+            Assert(settings.Opacity>0&&settings.Opacity<1,"settings animates out");
+        }
+        Pump(270);
+        delayed.SetResult(Updates.Parse("{\"tag_name\":\"v0.1.8\"}"));Pump(140);
+        Assert(settings.Parent==null&&!Find<DialogLayer>(main).Any(),"background check does not reopen settings");
+        Click(main,"设置");
+        settings=Find<DialogLayer>(main).Single();
         main.fetchUpdate=t=>{throw new System.Net.Http.HttpRequestException("offline");};
-        Click(main,"设置");Click(main,"检查更新");
-        main.fetchUpdate=t=>Task.FromResult(Updates.Parse("{\"tag_name\":\"v0.1.6\"}"));
-        Click(main,"重试");
-        Assert(Find<TextBlock>(main).Any(t=>t.Text=="暂无可用更新"),"offline retry offers no downgrade");
-        Click(main,"关闭");
+        Click(main,"暂无更新");
+        Assert(Find<DialogLayer>(main).Single()==settings,"offline check stays in settings");
+        main.fetchUpdate=t=>Task.FromResult(Updates.Parse("{}"));
+        Click(main,"检查失败，重试");
+        Assert(Find<DialogLayer>(main).Single()==settings,"invalid update response can retry inline");
+        main.fetchUpdate=t=>Task.FromResult(Updates.Parse("{\"tag_name\":\"v"+Updates.Current+"\"}"));
+        Click(main,"检查失败，重试");
+        main.fetchUpdate=t=>Task.FromResult(newer);
+        Click(main,"已是最新");
+        Assert(Find<DialogLayer>(main).Single()==settings,"new version shown in existing settings");
+        Snapshot(settings.Card,"update-found",516,486);
+        string visited=null;
+        main.visitRelease=url=>{throw new System.ComponentModel.Win32Exception();};
+        Click(main,"更新 v"+newer.Version);
+        Assert(Find<DialogLayer>(main).Single()==settings,"browser launch failure stays inline");
+        main.visitRelease=url=>visited=url;
+        Click(main,"打开失败，重试");
+        Assert(visited==newer.Download&&Find<DialogLayer>(main).Single()==settings,"one click opens the update URL without a popup");
+        Click(main,"完成");
         main.fetchUpdate=Updates.Fetch;
+    }
+    static void LoginChecks(Dashboard main,string dbFolder){
+        string folder=Path.Combine(dbFolder,"启动 测试");
+        string target=typeof(Dashboard).Assembly.Location;
+        main.login=new LoginShortcut(folder,target);
+        Assert(main.login.Read()==LoginShortcut.Status.Off&&!Directory.Exists(folder),"login default off has no side effects");
+        Click(main,"设置");
+        Click(main,"开机自启");
+        Assert(main.login.Read()==LoginShortcut.Status.On,"enable login for current executable");
+        Snapshot(Find<Surface>(main).First(s=>s.Width==516&&s.Height==486),"login-on",516,486);
+        Click(main,"完成");
+        var moved=new LoginShortcut(folder,Path.Combine(dbFolder,"移动 位置","FocusLock.exe"));
+        Assert(moved.Read()==LoginShortcut.Status.Moved,"detect different install path");
+        Assert(moved.Set(true)&&main.login.Read()==LoginShortcut.Status.Moved,"retarget managed shortcut");
+        Click(main,"设置");Click(main,"开机自启");
+        Assert(main.login.Read()==LoginShortcut.Status.On,"repair login after portable app moved");
+        Click(main,"开机自启");
+        Assert(!File.Exists(main.login.LinkPath)&&main.login.Read()==LoginShortcut.Status.Off,"disable removes only the managed shortcut");
+        Click(main,"完成");
+        File.WriteAllText(main.login.LinkPath,"unrelated");
+        Assert(!main.login.Set(false)&&!main.login.Set(true)&&File.ReadAllText(main.login.LinkPath)=="unrelated","unowned file preserved");
+        main.login=new LoginShortcut(Path.Combine(dbFolder,"clean"),target);
     }
     static Process sample;
     public static int Run(){
@@ -177,8 +276,11 @@ namespace FocusLock {
                 Info("Latest v"+online.Version+" / "+online.Download);
                 return 0;
             }
+            var legacy=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<State>("{\"FloatHidden\":true,\"FloatStyle\":3}");
+            Assert(legacy.FloatStyle==3,"legacy visibility flag does not break loading preferred style");
             CompareTitles();
             if(Environment.GetCommandLineArgs().Contains("--titles"))return 0;
+            QuickChecks();
             using(var db=new Store(dbFolder)){
                 var main=new Dashboard(db,true);
                 app.MainWindow=main;main.ShowActivated=false;
@@ -223,7 +325,8 @@ namespace FocusLock {
                 Click(main,"预览锁定动画");
                 Click(main,"QQ");
                 Assert(main.shield.Example&&main.shield.IsVisible,"QQ preview");
-                Pump(690);
+                Pump(920);
+                CheckLockButtons(main.shield,false);
                 Assert(Find<FoldMark>(main.shield).Count()==1,"fold animation loaded");
                 Snapshot((FrameworkElement)main.shield.Content,"fold-preview",(int)main.shield.ActualWidth,(int)main.shield.ActualHeight);
                 Click(main.shield,"关闭锁定页");
@@ -251,30 +354,48 @@ namespace FocusLock {
                 db.Data.Plans[0].Files=new List<string>{samplePath};
                 db.Data.Plans[0].Mode=0;
                 main.Draw(false);
-                Assert(main.quick==null,"float is opt-in");
+                Assert(main.quick!=null&&main.quick.IsVisible&&main.quick.Width==166,"float is visible by default");
+                LoginChecks(main,dbFolder);
                 Click(main,"设置");
                 Snapshot(Find<Surface>(main).First(s=>s.Width==516&&s.Height==486),"float-settings",516,486);
+                var settingsLayer=Find<DialogLayer>(main).Single();
+                Click(main,"桌面悬浮窗");
+                Assert(main.quick==null&&Find<DialogLayer>(main).Single()==settingsLayer&&Find<TextBlock>(main).Any(t=>t.Text=="已隐藏"),"hide toggle updates in place");
+                Snapshot(settingsLayer.Card,"float-hidden",516,486);
+                Click(main,"桌面悬浮窗");
+                Assert(main.quick.IsVisible&&Find<DialogLayer>(main).Single()==settingsLayer&&Find<TextBlock>(main).Any(t=>t.Text=="已显示"),"show toggle updates in place");
+                main.quick.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=UIElement.MouseRightButtonUpEvent});
+                Pump(220);
+                Assert(main.quick==null&&Find<TextBlock>(main).Any(t=>t.Text=="已隐藏"),"right click syncs open settings");
                 Click(main,"样式自定义");
                 Assert(Find<QuickFace>(main).Count()==3,"all three floating styles previewed");
                 Click(main,"计时中");
                 Click(main,QuickFace.Names[2]);
                 Snapshot(Find<Surface>(main).First(s=>s.Width==742&&s.Height==414),"styles-dark",742,414);
                 Click(main,"取消");
-                Assert(main.quick==null&&db.Data.FloatStyle==0&&db.Data.Running==null,"preview and cancel leave settings and timer alone");
+                Assert(main.quick==null&&db.Data.FloatStyle==1&&db.Data.Running==null,"preview and cancel leave settings and timer alone");
                 db.Data.Dark=false;main.Draw(false);
                 Click(main,"设置");
+                Snapshot(Find<Surface>(main).First(s=>s.Width==516&&s.Height==486),"login-light",516,486);
                 Click(main,"样式自定义");
                 Snapshot(Find<Surface>(main).First(s=>s.Width==742&&s.Height==414),"styles-light",742,414);
                 Click(main,QuickFace.Names[1]);
                 Click(main,"应用并显示");
                 Assert(main.quick.IsVisible&&main.quick.Topmost&&!main.quick.ShowInTaskbar,"topmost strip from settings");
                 main.Hide();
-                main.QuickClick();Pump(220);
+                Tap(main.quick,new Point(70,26));Pump(100);
+                Assert(!main.IsVisible&&db.Data.Running==null,"single click on timer keeps dashboard hidden and idle");
+                Tap(main.quick,new Point(70,26),2);Pump(160);
+                Assert(main.IsVisible&&db.Data.Running==null,"double click opens dashboard without starting focus");
+                main.Hide();
+                Tap(main.quick,new Point(140,24));Pump(220);
                 var started=db.Data.Running;
                 Assert(started!=null&&!started.Trial&&main.watch.Active&&!main.IsVisible,"quick start while dashboard hidden");
                 main.ChooseQuick(2);Pump(200);
                 Assert(main.quick.Width==88&&db.Data.Running==started,"dial switch preserves session");
-                main.QuickClick();Pump(220);
+                Tap(main.quick,new Point(44,54));Pump(100);
+                Assert(!main.IsVisible&&db.Data.Running==started,"single click on countdown leaves focus alone");
+                Tap(main.quick,new Point(44,31));Pump(220);
                 Assert(main.IsVisible&&db.Data.Running==started,"running float opens dashboard without restarting");
                 UpdateChecks(main);
                 Assert(main.watch.Active&&db.Data.Running==started,"checking updates keeps focus active");
@@ -306,14 +427,15 @@ namespace FocusLock {
                 Info("geometry "+b.L+","+b.T+" to "+b.R+","+b.B);
                 Assert(b.L==140&&b.T==120&&b.R-b.L==740&&b.B-b.T==490,"cover matches window");
                 Snapshot((FrameworkElement)main.shield.Content,"shield",(int)main.shield.ActualWidth,(int)main.shield.ActualHeight);
+                CheckLockButtons(main.shield,true);
                 var session=db.Data.Running;
                 main.Hide();
-                Click(main.shield,"关闭锁定页");
+                Click(main.shield,"关闭");
                 Assert(!main.shield.IsVisible&&!main.IsVisible,"dismiss without restoring dashboard");
                 Assert(main.quick.IsVisible,"float returns after shield closes");
                 main.quick.Close();Pump(120);
                 Assert(main.quick==null&&db.Data.Running==session,"hiding float leaves timer running");
-                Assert(db.Data.FloatHidden&&db.Data.FloatStyle==3,"hiding keeps the preferred style");
+                Assert(db.Data.FloatStyle==3,"hiding keeps the preferred style");
                 Assert(main.watch.Active&&db.Data.Running==session&&Win.IsIconic(h),"session and block persist after close");
                 Assert(main.watch.Permit(),"grant for original sample window");
                 // ShowWindowAsync posts to the sample process. Wait for its restore,
@@ -347,7 +469,7 @@ namespace FocusLock {
                 main.Cleanup();main.Close();
             }
             using(var again=new Store(dbFolder)){
-                Assert(again.Data.FloatHidden&&again.Data.FloatStyle==3,"style and visibility survive relaunch");
+                Assert(again.Data.FloatStyle==3,"style survives relaunch");
                 var reopened=new Dashboard(again,true);
                 app.MainWindow=reopened;reopened.Left=-12000;reopened.Top=-12000;
                 reopened.WindowStartupLocation=WindowStartupLocation.Manual;
@@ -358,12 +480,16 @@ namespace FocusLock {
                     reopened.RaiseEvent(key);
                     Assert(key.Handled&&!Find<StartupUnlock>(reopened).Any(),"Escape skips startup");
                 }
-                Click(reopened,"设置");Click(reopened,"显示");
-                Assert(reopened.quick.IsVisible&&reopened.quick.Width==174,"show restores the saved edge tag");
+                Assert(reopened.quick.IsVisible&&reopened.quick.Width==174,"relaunch shows the saved edge tag even after hiding");
                 reopened.Cleanup();reopened.Close();
                 Assert(again.History.Count==4&&again.History[2].Reason=="测试 ' / 中文"&&again.Data.Running==null,"sqlite round trip");
             }
             using(var saved=new Store(dbFolder)){
+                var loginStart=new Dashboard(saved,true,true);
+                app.MainWindow=loginStart;
+                Assert(!loginStart.IsVisible&&!Find<StartupUnlock>(loginStart).Any()&&saved.Data.Running==null,"login start stays in tray without starting focus");
+                Assert(loginStart.quick!=null&&loginStart.quick.IsVisible,"login start restores quick window");
+                loginStart.Cleanup();loginStart.Close();
                 var restored=new Dashboard(saved,true);
                 restored.ShowActivated=false;restored.Left=-12000;restored.Top=-12000;
                 restored.WindowStartupLocation=WindowStartupLocation.Manual;

@@ -6,40 +6,48 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.IO;
 using Microsoft.Win32;
 
 namespace FocusLock {
  partial class Dashboard {
-    Grid overlay;
+    DialogLayer overlay;
     bool settingsOpen;
     Action waitTick;
-    void Dismiss(){
-        CancelUpdateCheck();
+    void Dismiss(){DismissThen(null);}
+    void DismissThen(Action next){
+        var leaving=overlay;
+        if(leaving==null){if(next!=null)next();return;}
+        overlay=null;
         settingsOpen=false;
+        refreshQuickRow=null;
+        refreshUpdate=null;
         waitTick=null;
-        if(overlay==null)return;
-        root.Children.Remove(overlay);
-        overlay=null;screen.IsEnabled=true;
+        leaving.Focus();
+        leaving.Card.IsHitTestVisible=false;
+        KeyboardNavigation.SetTabNavigation(leaving.Card,KeyboardNavigationMode.None);
+        leaving.Transition(false,delegate{
+            root.Children.Remove(leaving);
+            if(closed||overlay!=null)return;
+            screen.IsEnabled=true;
+            if(next!=null)next();
+        });
     }
-    Surface Popup(string en,string title,double height,double width=462){
+    Surface Popup(string en,string title,double height,double width=462,bool sheet=false){
         FinishStartup();
+        bool switching=overlay!=null;
         Dismiss();
         screen.IsEnabled=false;
-        overlay=new Grid{Background=Palette.ColorOf("99161616"),Focusable=true};
-        root.Children.Add(overlay);
-        var s=new Surface(p,width,height,p.Panel){Clip=Surface.Cut(width,height,0,27)};
+        var layer=overlay=new DialogLayer(p,width,height,sheet);
+        root.Children.Add(layer);
+        var s=layer.Card;
         s.Box(0,0,width,5,p.Ink);
         s.Title(en,title,26,22);
-        overlay.Children.Add(s);
-        overlay.MouseLeftButtonDown+=delegate(object source,MouseButtonEventArgs e){if(e.OriginalSource==overlay)Dismiss();};
-        overlay.Focus();
-        if(SystemParameters.ClientAreaAnimation){
-            var clip=new RectangleGeometry(new Rect(0,0,width,height));var t=new ScaleTransform(1,0);clip.Transform=t;
-            var shape=new CombinedGeometry(GeometryCombineMode.Intersect,s.Clip,clip);s.Clip=shape;
-            Surface.Animate(t,ScaleTransform.ScaleYProperty,0,1,270);
-        }
+        layer.MouseLeftButtonDown+=delegate(object source,MouseButtonEventArgs e){
+            if(e.OriginalSource==layer&&overlay==layer)Dismiss();
+        };
+        layer.Focus();
+        layer.Transition(true,null,switching);
         return s;
     }
     static TextBlock Info(Surface s,string label,double y,double size=14){
@@ -68,28 +76,24 @@ namespace FocusLock {
     void Confirm(string title,string message,string yes,Action confirm){
         var m=Popup("CONFIRM",title,255);
         Info(m,message,85);
-        Footer(m,yes,delegate{Dismiss();confirm();});
+        Footer(m,yes,delegate{DismissThen(confirm);});
     }
     void Settings(){
         var m=Popup("SETTINGS","设置",486,516);
         settingsOpen=true;
-        m.T("桌面悬浮窗",26,86,130,16,p.Ink,true);
-        m.T((QuickEnabled?"已显示":"已隐藏")+"    /    "+QuickFace.Names[PreferredStyle],26,115,210,13,p.Muted);
-        m.Btn("样式自定义",236,90,137,42,QuickStyles,p.Ink,p.Panel);
-        m.Btn(QuickEnabled?"隐藏":"显示",381,90,109,42,delegate{
-            Dismiss();ChooseQuick(QuickEnabled?0:PreferredStyle);
-        },QuickEnabled?p.Chip:Palette.Signal,QuickEnabled?p.Ink:Palette.Black);
-        m.Box(26,158,464,1,p.Line);
-        m.T("窗口拦截",26,180,160,16,p.Ink,true);
-        Info(m,"切到受限应用时会遮住窗口并尝试最小化，不会关闭应用或屏蔽通知。试跑只预览动画。",212);
-        Info(m,"专注中或显示悬浮窗时，关闭主窗口会收至托盘。退出程序后停止拦截。",266);
+        LoginRow(m);
+        m.Box(26,149,464,1,p.Line);
+        QuickSettingsRow(m);
+        m.Box(26,227,464,1,p.Line);
+        m.T("窗口拦截",26,240,160,16,p.Ink,true);
+        Info(m,"专注时会遮挡受限窗口并尝试最小化，试跑不拦截。\n专注中或启用悬浮窗时，关闭主窗口会收至托盘。退出程序后解除限制。",265,13);
         m.Box(26,319,464,1,p.Line);
         m.T("FocusLock",26,340,135,16,p.Ink,true,false,true);
         m.T("v"+Updates.Current,26,365,138,13,p.Muted,false,false,true);
         m.Btn("打开本地数据目录",164,340,180,42,delegate{
             Process.Start("explorer.exe","\""+Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FocusLock")+"\"");
         });
-        m.Btn("检查更新",352,340,138,42,CheckUpdates,p.Ink,p.Panel).ToolTip="从 GitHub 查询最新正式版";
+        UpdateButton(m);
         Footer(m,"完成",Dismiss,false);
     }
     void ModeHelp(){
@@ -146,19 +150,12 @@ namespace FocusLock {
         name.Focus();
     }
     void Picker(string title,List<string> names,List<string> notes,Action<int> selected,bool sheet=false){
-        var m=Popup(sheet?"SIMULATION":"SELECT",title,sheet?510:462,560);
+        var m=Popup(sheet?"SIMULATION":"SELECT",title,sheet?510:462,560,sheet);
         if(sheet){
-            m.VerticalAlignment=VerticalAlignment.Bottom;
-            m.Clip=Geometry.Parse("M30,0 H560 V510 H0 V30 Z");
             m.Box(0,0,560,19,p.Panel);
             m.Stripe(24,0,536,17,p.Ink);
             m.Box(260,7,40,4,p.Ink);
             Info(m,"仅预览锁定效果，不会启动这些应用。",78);
-            if(SystemParameters.ClientAreaAnimation){
-                var slide=new TranslateTransform();m.RenderTransform=slide;
-                slide.BeginAnimation(TranslateTransform.YProperty,new DoubleAnimation(510,0,TimeSpan.FromMilliseconds(380)){
-                    EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
-            }
         }
         var rows=new Surface(p,480,Math.Max(145,names.Count*57));
         for(int i=0;i<names.Count;i++){
@@ -175,7 +172,10 @@ namespace FocusLock {
                 row.T(notes[i],11,30,435,12,p.Muted);
             }
             row.T("〉",451,16,29,18,p.Ink,true);
-            var b=rows.Hot(row,0,i*57,names[i],delegate{Dismiss();selected(index);});b.ToolTip=notes[i];Hover(b,row);
+            var b=rows.Hot(row,0,i*57,names[i],delegate{
+                if(sheet)DismissThen(delegate{selected(index);});
+                else{Dismiss();selected(index);}
+            });b.ToolTip=notes[i];Hover(b,row);
         }
         if(names.Count==0)rows.T("当前没有可选的应用。",10,30,438,15,p.Muted);
         Scroll(m,rows,26,sheet?120:83,508,288);

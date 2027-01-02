@@ -14,8 +14,9 @@ namespace FocusLock {
     readonly FoldMark mark=new FoldMark();
     readonly Surface header,footer;
     readonly TextBlock app,clock,timeLabel,profile;
-    readonly Button permit,resume,close;
+    readonly Button permit,resume,dismiss,close;
     readonly Action back;
+    string planName,modeName;
     long ready,shownAt;
     public bool Example;
     public Shield(Action onBack,Action onAllow){
@@ -45,6 +46,8 @@ namespace FocusLock {
         permit=footer.Btn("放行一次",0,0,180,48,onAllow);
         resume=footer.Btn("返回专注     →",0,0,180,48,back,FoldMark.Ink,FoldMark.Paper,16);
         System.Windows.Automation.AutomationProperties.SetName(resume,"返回专注");
+        dismiss=footer.Btn("关闭",0,0,112,48,Hide,p.Chip,FoldMark.Ink,16);
+        dismiss.ToolTip="仅关闭锁定页，专注和拦截继续";
         frame.Children.Add(footer);
         frame.SizeChanged+=delegate{LayoutControls();};
         Content=frame;
@@ -64,39 +67,43 @@ namespace FocusLock {
         app.Width=Math.Max(0,w-2*pad-225);
         ((Surface)close.Parent).Margin=new Thickness(0,top,pad,0);
         double span=Math.Max(1,w-2*pad);
-        bool stacked=span<(soft?830:650) && h>500;
-        bool compact=span<(soft?850:690);
+        double group=180+12+112+(soft?180+12:0);
+        bool stacked=span<group+260 && h>500;
         bool tiny=h<330;
         double height=stacked?100:48;
-        double btnW=Math.Min(soft?180:200,span/(soft?2.1:1));
-        if(compact&&!stacked)btnW=Math.Min(btnW,soft?136:150);
-        double gap=soft?Math.Min(14,span*.035):0;
-        double available=stacked?span/2-4:(span-btnW*(soft?2:1)-gap)/2-8;
+        bool hideStats=tiny||(!stacked&&span<group*.72+196);
+        double room=stacked||hideStats?span:span-196;
+        double scale=Math.Min(1,Math.Min(h/390,room/group));
+        double x=(span-group*scale)/2;
+        double available=stacked?span/2-4:x-10;
+        bool compact=available<232;
         bool single=available<107;
-        bool hideStats=available<63||tiny;
         double bottom=Math.Max(4,Math.Min(60,h*.048));
         footer.Margin=new Thickness(pad,0,pad,bottom);
         footer.Height=height;
-        double scale= Math.Min(1,Math.Min(h/390,btnW/(soft?135:145)));
         double row=height-48*scale;
-        foreach(var btn in new[]{permit,resume}){
-            btn.Width=btnW;
-            btn.Height=48*scale;
+        foreach(var btn in new[]{permit,resume,dismiss}){
+            if(btn.Visibility==Visibility.Collapsed)continue;
             var face=(Surface)btn.Content;
-            face.LayoutTransform=new ScaleTransform(btnW/180,scale);
+            btn.Width=face.Width*scale;
+            btn.Height=48*scale;
+            face.LayoutTransform=new ScaleTransform(scale,scale);
             Canvas.SetTop(btn,row);
+            Canvas.SetLeft(btn,x);
+            x+=btn.Width+12*scale;
         }
-        Canvas.SetLeft(permit,(span-gap)/2-btnW);
-        Canvas.SetLeft(resume,soft?(span+gap)/2:(span-btnW)/2);
         profile.Visibility=hideStats?Visibility.Collapsed:Visibility.Visible;
         profile.Width=Math.Max(0,available);
         profile.FontSize=compact?13:15;
+        bool split=available<180&&!stacked;
+        profile.Text=planName+(split?"\n":"    /    ")+modeName;
         Canvas.SetLeft(profile,span-profile.Width);
-        Canvas.SetTop(profile,stacked?12:15);
+        Canvas.SetTop(profile,split?5:stacked?12:15);
         timeLabel.Visibility=hideStats||(single&&clock.Text!="")?Visibility.Collapsed:Visibility.Visible;
         clock.Visibility=hideStats?Visibility.Collapsed:Visibility.Visible;
         timeLabel.Width=Math.Max(0,Math.Min(available,clock.Text==""?220:105));
         timeLabel.FontSize=compact?12:15;
+        clock.Width=Math.Max(0,available-(compact?0:106));
         clock.FontSize=compact?20:26;
         Canvas.SetTop(timeLabel,compact&&!single?1:14);
         Canvas.SetLeft(clock,compact?0:106);
@@ -108,7 +115,8 @@ namespace FocusLock {
         Example=simulated;shownAt=Round.Now;
         app.Text="/    "+System.IO.Path.GetFileName(target.File)+(simulated?"    /    动画预览":"");
         mark.SetTitle(target.Name);
-        profile.Text=plan.Name+"    /    "+Dashboard.Modes[plan.Mode]+"模式";
+        planName=plan.Name;
+        modeName=Dashboard.Modes[plan.Mode]+"模式";
         ready=Round.Now+15000;
         permit.Visibility=plan.Mode==0?Visibility.Visible:Visibility.Collapsed;
         UpdateTime(round);

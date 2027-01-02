@@ -11,14 +11,45 @@ using Forms=System.Windows.Forms;
 namespace FocusLock {
  partial class Dashboard {
     internal QuickWindow quick;
-    bool QuickEnabled {get{return !state.FloatHidden&&state.FloatStyle>=1&&state.FloatStyle<=3;}}
+    // Only the preferred face and position survive a restart. Ignore the legacy FloatHidden flag.
+    bool QuickEnabled=true;
+    Action refreshQuickRow;
     int PreferredStyle {get{return state.FloatStyle>=1&&state.FloatStyle<=3?state.FloatStyle:1;}}
     internal void ChooseQuick(int style){
-        if(style!=0)state.FloatStyle=style;
-        state.FloatHidden=style==0;
-        db.Save();
+        QuickEnabled=style!=0;
+        if(QuickEnabled&&state.FloatStyle!=style){state.FloatStyle=style;db.Save();}
         SyncQuick();
-        if(settingsOpen)Settings();
+        if(refreshQuickRow!=null)refreshQuickRow();
+    }
+    void QuickSettingsRow(Surface panel){
+        panel.T("桌面悬浮窗",26,165,145,16,p.Ink,true);
+        var style=panel.T("",26,192,168,13,p.Muted);
+        panel.Btn("样式自定义",212,168,137,42,QuickStyles,p.Ink,p.Panel);
+        var face=new Surface(p,126,42,Brushes.Transparent);
+        var caption=face.T("",1,11,64,13,p.Ink,true,true);
+        var track=face.Sub(78,8,48,26,p.Chip);
+        var fill=track.Box(0,0,48,26,Palette.Signal);
+        var sweep=new ScaleTransform();fill.RenderTransform=sweep;
+        var thumb=track.Box(3,3,20,20,p.Panel);
+        var shift=new TranslateTransform();thumb.RenderTransform=shift;
+        var button=panel.Hot(face,364,168,"桌面悬浮窗",delegate{ChooseQuick(QuickEnabled?0:PreferredStyle);});
+        button.ToolTip="只影响本次运行，下次启动自动显示";
+        button.MouseEnter+=delegate{face.Background=p.Paper;};
+        button.MouseLeave+=delegate{face.Background=Brushes.Transparent;};
+        bool first=true;
+        refreshQuickRow=delegate{
+            style.Text=QuickFace.Names[PreferredStyle];
+            caption.Text=QuickEnabled?"已显示":"已隐藏";
+            AutomationProperties.SetItemStatus(button,caption.Text);
+            thumb.Fill=QuickEnabled?Palette.Black:p.Panel;
+            double x=QuickEnabled?22:0,k=QuickEnabled?1:0;
+            if(first){shift.X=x;sweep.ScaleX=k;first=false;}
+            else{
+                Surface.Animate(shift,TranslateTransform.XProperty,shift.X,x,170);
+                Surface.Animate(sweep,ScaleTransform.ScaleXProperty,sweep.ScaleX,k,170);
+            }
+        };
+        refreshQuickRow();
     }
     void QuickStyles(){
         var panel=Popup("APPEARANCE","样式自定义",414,742);
@@ -85,7 +116,7 @@ namespace FocusLock {
             }
         };
         pick(choice);show();
-        panel.T("单击悬浮窗开始或查看专注，拖动调整位置，右键隐藏。",26,316,610,13,p.Muted);
+        panel.T("单击播放键开始专注，双击其他区域打开主窗口。拖动调整位置，右键临时隐藏。",26,316,675,13,p.Muted);
         panel.Btn("取消",474,350,88,40,Dismiss);
         panel.Btn(QuickEnabled?"应用样式":"应用并显示",570,350,146,40,delegate{
             ChooseQuick(choice);Dismiss();
@@ -107,16 +138,17 @@ namespace FocusLock {
             if(quick!=null){quick.Destroy();quick=null;}
             return;
         }
-        if(quick==null)quick=new QuickWindow(QuickClick,delegate{ChooseQuick(0);},
+        if(quick==null)quick=new QuickWindow(QuickClick,Restore,delegate{ChooseQuick(0);},
             (x,y)=>{state.FloatX=x;state.FloatY=y;db.Save();});
         int left=Active==null?Current.Minutes*60:Active.Left;
         double progress=Active==null?0:1-left*1000.0/Math.Max(1,Active.End-Active.Start);
-        quick.Sync(state.FloatStyle,Current.Name,left,Active!=null,progress,state.FloatX,state.FloatY,shield.IsVisible);
+        quick.Sync(PreferredStyle,Current.Name,left,Active!=null,progress,state.FloatX,state.FloatY,shield.IsVisible);
     }
  }
  // The preview and the desktop use these same faces at 1:1 logical size.
+ enum QuickHit {Outside,Body,Action}
  sealed class QuickFace : Surface {
-    public static readonly string[] Names={"关闭","A   快捷条","B   计时盘","C   贴边签"};
+    public static readonly string[] Names={"本次隐藏","A   快捷条","B   计时盘","C   贴边签"};
     static readonly Brush Ink=Palette.Black, Yellow=Palette.Signal, White=Brushes.White;
     static readonly Brush Grey=Palette.ColorOf("BFBFBA"),Line=Palette.ColorOf("545452");
     const string Play="M0 0 L13 8 L0 16Z";
@@ -130,12 +162,22 @@ namespace FocusLock {
     Path arc;
     TranslateTransform slide;
     ScaleTransform wipe;
+    Surface action;
     public bool OnLeft {get;private set;}
     public QuickFace(int style,string name,int seconds,bool active,double progress,bool left=false)
         :base(new Palette(true),style==1?166:style==2?88:174,style==1?48:style==2?88:68){
         kind=style;plan=name;live=active;OnLeft=left;
         if(kind==1)Strip();else if(kind==2)DialFace();else Edge();
+        action.Cursor=Cursors.Hand;
+        action.MouseEnter+=delegate{Highlight(true);};
+        action.MouseLeave+=delegate{Highlight(false);};
         Update(seconds,progress);
+    }
+    internal QuickHit Hit(Point point){
+        // Hit-test the rendered face so the cut corners, moving drawer and overlying flag all count.
+        var hit=InputHitTest(point) as DependencyObject;
+        if(hit==null)return QuickHit.Outside;
+        return hit==action||action.IsAncestorOf(hit)?QuickHit.Action:QuickHit.Body;
     }
     static Path Mark(Surface s,string geometry,double x,double y,Brush brush,double scale=1){
         return s.Put(new Path{Fill=brush,Data=Geometry.Parse(geometry),RenderTransform=new ScaleTransform(scale,scale)},x,y);
@@ -146,7 +188,7 @@ namespace FocusLock {
         Box(25,10,1,28,Line);
         T(plan,37,3,79,11,Grey,true);
         clock=T("",36,16,83,20,White,true,false,true);
-        var action=Sub(119,4,43,40,live?Palette.ColorOf("30302E"):Yellow);
+        action=Sub(119,4,43,40,live?Palette.ColorOf("30302E"):Yellow);
         action.Clip=Cut(43,40,0,9);
         var highlight=action.Box(0,0,43,40,live?Line:White);
         wipe=new ScaleTransform(0,1);highlight.RenderTransform=wipe;
@@ -175,9 +217,9 @@ namespace FocusLock {
             Point a=Radial(35,i*7.5),b=Radial(i%4==0?31:33,i*7.5);
             Put(new Line{X1=a.X,Y1=a.Y,X2=b.X,Y2=b.Y,Stroke=i%4==0?White:Grey,StrokeThickness=.85},0,0);
         }
-        var cue=Sub(32,22,24,19,Yellow);cue.Clip=Cut(24,19,0,4);
-        wipe=new ScaleTransform(0,1);cue.Box(0,0,24,19,White).RenderTransform=wipe;
-        Mark(cue,live?Lock:Play,live?6.6:8,3,Ink,live?.68:.8);
+        action=Sub(32,22,24,19,Yellow);action.Clip=Cut(24,19,0,4);
+        wipe=new ScaleTransform(0,1);action.Box(0,0,24,19,White).RenderTransform=wipe;
+        Mark(action,live?Lock:Play,live?6.6:8,3,Ink,live?.68:.8);
         clock=T("",8,42,72,15,White,true,true,true);
     }
     void Edge(){
@@ -188,7 +230,10 @@ namespace FocusLock {
         paper.Clip=Cut(136,54,OnLeft?0:2,9);
         paper.T(plan,13,5,90,12,Ink,true);
         clock=paper.T("",12,19,93,22,Ink,true,false,true);
-        Mark(paper,live?Lock:Play,live?102:105,18,Ink);
+        action=paper.Sub(98,10,28,32,Brushes.Transparent);
+        action.Clip=Cut(28,32,0,6);
+        wipe=new ScaleTransform(0,1);action.Box(0,0,28,32,Yellow).RenderTransform=wipe;
+        Mark(action,live?Lock:Play,live?4:7,8,Ink);
         slide=new TranslateTransform(OnLeft?-138:138,0);
         drawer.RenderTransform=slide;
         var flag=Sub(OnLeft?0:138,0,36,68,Ink);
@@ -203,13 +248,19 @@ namespace FocusLock {
             Mark(flag,OnLeft?"M0 0L8 7L0 14H4L12 7L4 0Z":"M12 0L4 7L12 14H8L0 7L8 0Z",12,44,White);
         }
     }
+    void Highlight(bool on){
+        Animate(wipe,ScaleTransform.ScaleXProperty,wipe.ScaleX,on?1:0,on?195:140);
+    }
     public void Hover(bool on,bool animate=true){
+        Expand(on,animate);
+        Highlight(on);
+    }
+    public void Expand(bool on,bool animate=true){
         if(slide!=null){
             double x=on?0:OnLeft?-138:138;
             if(animate)Animate(slide,TranslateTransform.XProperty,slide.X,x,on?255:165);
             else {slide.BeginAnimation(TranslateTransform.XProperty,null);slide.X=x;}
         }
-        if(wipe!=null)Animate(wipe,ScaleTransform.ScaleXProperty,wipe.ScaleX,on?1:0,on?195:140);
     }
     public void Update(int seconds,double progress){
         string t=Dashboard.Format(seconds);
@@ -224,7 +275,7 @@ namespace FocusLock {
  }
 
  sealed class QuickWindow : Window {
-    readonly Action invoke,hide;
+    readonly Action invoke,open,hide;
     readonly Action<int,int> moved;
     readonly IntPtr handle;
     QuickFace face;
@@ -234,17 +285,33 @@ namespace FocusLock {
     bool running,dragging,pressed,disposed;
     System.Drawing.Point down;
     Win.Rect original;
-    public QuickWindow(Action click,Action dismiss,Action<int,int> save){
-        invoke=click;hide=dismiss;moved=save;
+    QuickHit origin;
+    bool bodyClicked,second;
+    internal void BeginClick(Point point,int count){
+        origin=face.Hit(point);
+        second=count==2&&bodyClicked;
+        bodyClicked=false;
+        if(count!=1&&!second)origin=QuickHit.Outside;
+    }
+    internal void EndClick(Point point,bool dragged){
+        var start=origin;
+        origin=QuickHit.Outside;
+        if(dragged||start==QuickHit.Outside||start!=face.Hit(point))return;
+        if(start==QuickHit.Body){
+            if(second)open();else bodyClicked=true;
+        }else if(!second)invoke();
+    }
+    public QuickWindow(Action click,Action restore,Action dismiss,Action<int,int> save){
+        invoke=click;open=restore;hide=dismiss;moved=save;
         Title="FocusLock / 悬浮窗";
         WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.NoResize;
         ShowInTaskbar=false;ShowActivated=false;Topmost=true;AllowsTransparency=true;
-        Background=Brushes.Transparent;Cursor=Cursors.Hand;WindowStartupLocation=WindowStartupLocation.Manual;
+        Background=Brushes.Transparent;WindowStartupLocation=WindowStartupLocation.Manual;
         handle=new WindowInteropHelper(this).EnsureHandle();
-        MouseEnter+=delegate{if(face!=null)face.Hover(true);};
-        MouseLeave+=delegate{if(face!=null)face.Hover(false);};
+        MouseEnter+=delegate{if(face!=null)face.Expand(true);};
+        MouseLeave+=delegate{if(face!=null)face.Expand(false);};
         MouseLeftButtonDown+=delegate(object sender,MouseButtonEventArgs e){
-            if(e.ClickCount>1)return;
+            BeginClick(e.GetPosition(face),e.ClickCount);
             down=Forms.Cursor.Position;Win.GetWindowRect(handle,out original);
             dragging=false;pressed=CaptureMouse();e.Handled=true;
         };
@@ -253,22 +320,25 @@ namespace FocusLock {
             var cursor=Forms.Cursor.Position;
             int dx=cursor.X-down.X,dy=cursor.Y-down.Y;
             if(!dragging&&Math.Abs(dx)+Math.Abs(dy)<6)return;
-            dragging=true;Cursor=Cursors.SizeAll;
+            dragging=true;Cursor=Cursors.SizeAll;ForceCursor=true;
             var area=Forms.Screen.FromPoint(cursor).WorkingArea;
             bool left=cursor.X<area.Left+area.Width/2;
             if(kind==3&&left!=face.OnLeft)Paint(left);
             Place(area,original.L+dx,original.T+dy,left);
         };
-        MouseLeftButtonUp+=delegate{
+        MouseLeftButtonUp+=delegate(object sender,MouseButtonEventArgs e){
             if(!pressed)return;
             bool wasDrag=dragging;
+            var point=e.GetPosition(face);
             ReleaseMouseCapture();
             if(wasDrag){
                 Win.Rect r;Win.GetWindowRect(handle,out r);
                 moved(kind==3?(face.OnLeft?r.L:r.R-1):(r.L+r.R)/2,(r.T+r.B)/2);
-            }else if(IsMouseOver)invoke();
+            }
+            EndClick(point,wasDrag);
+            e.Handled=true;
         };
-        LostMouseCapture+=delegate{pressed=dragging=false;Cursor=Cursors.Hand;};
+        LostMouseCapture+=delegate{pressed=dragging=false;ForceCursor=false;Cursor=null;};
         MouseRightButtonUp+=delegate{hide();};
         KeyDown+=delegate(object sender,KeyEventArgs e){
             if(e.Key==Key.Escape)hide();
@@ -282,9 +352,10 @@ namespace FocusLock {
         };
     }
     void Paint(bool left){
+        origin=QuickHit.Outside;bodyClicked=false;
         face=new QuickFace(kind,name,seconds,running,ratio,left);
         Width=face.Width;Height=face.Height;Content=face;
-        if(IsMouseOver)face.Hover(true,false);
+        if(IsMouseOver)face.Expand(true,false);
         AutomationProperties.SetName(this,(running?"查看专注 ":"开始专注 ")+name);
     }
     void Place(System.Drawing.Rectangle area,int x,int y,bool left){

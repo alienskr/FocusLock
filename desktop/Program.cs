@@ -9,19 +9,21 @@ using Forms=System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("FocusLock")]
-[assembly: AssemblyVersion("0.1.8.0")]
+[assembly: AssemblyVersion("0.1.11.0")]
 namespace FocusLock {
  static class Program {
     [STAThread]
-    static int Main(){
+    static int Main(string[] args){
 #if TEST
         return Checks.Run();
 #elif FLOAT_PREVIEW
         return FloatPreview.Run();
 #else
+        bool loginStart=args.Length==1&&args[0]==LoginShortcut.Argument;
         bool first;
         using(var mutex=new Mutex(true,@"Local\FocusLock_desktop_v01",out first)){
             if(!first){
+                if(loginStart)return 0;
                 EventWaitHandle existing;
                 if(EventWaitHandle.TryOpenExisting(@"Local\FocusLock_open_v01",out existing))
                     using(existing)existing.Set();
@@ -31,7 +33,7 @@ namespace FocusLock {
                 using(var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\FocusLock_open_v01"))
                 using(var db=new Store(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FocusLock"))){
                     var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
-                    var main=new Dashboard(db,false);
+                    var main=new Dashboard(db,false,loginStart);
                     app.MainWindow=main;
                     var listener=ThreadPool.RegisterWaitForSingleObject(signal,delegate(object o,bool timeout){
                         main.Dispatcher.BeginInvoke(new Action(main.Restore));
@@ -40,7 +42,7 @@ namespace FocusLock {
                         main.Cleanup();e.Handled=true;MessageBox.Show("已停止窗口拦截。\n"+e.Exception.Message,"FocusLock");
                         app.Shutdown(1);
                     };
-                    int code=app.Run(main);
+                    int code=loginStart?app.Run():app.Run(main);
                     listener.Unregister(null);
                     return code;
                 }
@@ -61,8 +63,10 @@ namespace FocusLock {
     readonly DispatcherTimer timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(220)};
     bool closed,exit;
     long lastSecond;
-    internal Dashboard(Store storage,bool testing){
+    internal Dashboard(Store storage,bool testing,bool loginStart=false){
         db=storage;state=db.Data;
+        login=new LoginShortcut(testing?null:Environment.GetFolderPath(Environment.SpecialFolder.Startup,Environment.SpecialFolderOption.DoNotVerify),
+            Assembly.GetExecutingAssembly().Location);
         Title="FocusLock  /  专注控制台";
         Width=Math.Min(1296,SystemParameters.WorkArea.Width*.94);
         Height=Math.Min(840,SystemParameters.WorkArea.Height*.94);
@@ -86,7 +90,7 @@ namespace FocusLock {
         };
         Closed+=delegate{Cleanup();};
         StateChanged+=delegate{if(WindowState==WindowState.Minimized&&tray!=null)Hide();};
-        Draw(true);
+        Draw(!loginStart);
     }
     public void Restore(){
         if(closed)return;
@@ -105,7 +109,7 @@ namespace FocusLock {
         }
         floating.DropDownOpening+=delegate{
             for(int i=0;i<QuickFace.Names.Length;i++)
-                ((Forms.ToolStripMenuItem)floating.DropDownItems[i]).Checked=i==(QuickEnabled?state.FloatStyle:0);
+                ((Forms.ToolStripMenuItem)floating.DropDownItems[i]).Checked=i==(QuickEnabled?PreferredStyle:0);
         };
         floating.DropDownItems.Add(new Forms.ToolStripSeparator());
         floating.DropDownItems.Add("样式自定义…",null,delegate{
@@ -113,8 +117,7 @@ namespace FocusLock {
             if(overlay==null||settingsOpen)QuickStyles();
         });
         menu.Items.Add(floating);
-        var update=menu.Items.Add("检查更新",null,delegate{Restore();CheckUpdates();});
-        menu.Opening+=delegate{update.Enabled=overlay==null||settingsOpen;};
+        updateMenu=menu.Items.Add("检查更新",null,delegate{CheckUpdates();});
         menu.Items.Add("提前结束",null,delegate{Restore();if(Active!=null)StopDialog();});
         menu.Items.Add("退出 FocusLock",null,delegate{
             Restore();

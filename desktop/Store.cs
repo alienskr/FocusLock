@@ -39,8 +39,8 @@ namespace FocusLock {
     public int Elapsed(){return (int)(Math.Max(0,Math.Min(Now,End)-Start)/1000);}
  }
  public class State {
-    public bool Dark,FloatHidden;
-    public int FloatStyle;
+    public bool Dark;
+    public int FloatStyle=1;
     public int? FloatX,FloatY;
     public int Selected;
     public List<Target> Apps;

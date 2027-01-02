@@ -12,6 +12,7 @@ using System.Windows.Documents;
 namespace FocusLock {
  partial class Dashboard {
     readonly Grid root=new Grid();
+    readonly Viewbox pageView=new Viewbox{Stretch=Stretch.Uniform};
     Surface screen;
     Palette p;
     Dial dial;
@@ -88,8 +89,9 @@ namespace FocusLock {
         if(page==1)AppPage();
         if(page==2)HistoryPage();
         lastSecond=0;
-        root.Children.Clear();
-        root.Children.Add(new Viewbox{Stretch=Stretch.Uniform,Child=screen});
+        // Keep closing dialogs in the visual tree until their exit finishes.
+        if(pageView.Parent==null)root.Children.Insert(0,pageView);
+        pageView.Child=screen;
         if(startup!=null)AttachStartup();
     }
     void SaveDraw(){db.Save();Draw(false);}

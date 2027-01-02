@@ -61,6 +61,9 @@ namespace FocusLock {
             if(quick==null)quick=new QuickWindow(delegate{
                 end=end==0?Round.Now+minutes*60000L:0;
                 Refresh();
+            },delegate{
+                if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+                Activate();
             },delegate{Choose(0);},(a,b)=>{x=a;y=b;});
             Refresh();timer.Start();
         }
@@ -126,7 +129,7 @@ namespace FocusLock {
         }
         s.Box(30,562,964,1,p.Line);
         s.T("桌面操作",31,578,91,13,p.Ink,true);
-        s.T("单击开始模拟，再次单击复位   /   拖动移位   /   右键隐藏",131,578,577,13,p.Muted);
+        s.T("单击播放键模拟，点击锁复位   /   双击其他区域打开预览   /   右键隐藏",131,578,577,13,p.Muted);
         s.T(selected==0?"尚未启用悬浮窗":"正在试用   /   "+QuickFace.Names[selected],792,578,201,13,p.Ink,true).TextAlignment=TextAlignment.Right;
         Content=new Viewbox{Child=s};
     }
