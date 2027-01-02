@@ -9,13 +9,15 @@ using Forms=System.Windows.Forms;
 using System.Reflection;
 
 [assembly: AssemblyTitle("FocusLock")]
-[assembly: AssemblyVersion("0.1.6.0")]
+[assembly: AssemblyVersion("0.1.8.0")]
 namespace FocusLock {
  static class Program {
     [STAThread]
     static int Main(){
 #if TEST
         return Checks.Run();
+#elif FLOAT_PREVIEW
+        return FloatPreview.Run();
 #else
         bool first;
         using(var mutex=new Mutex(true,@"Local\FocusLock_desktop_v01",out first)){
@@ -67,6 +69,7 @@ namespace FocusLock {
         MinWidth=790;MinHeight=550;
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         shield=new Shield(ReturnFromLock,Permit);
+        shield.IsVisibleChanged+=delegate{SyncQuick();};
         watch=new Watch(Cover,Hit);
         if(Active!=null&&Active.Left==0)db.Finish("");
         if(!testing)InitTray();
@@ -77,7 +80,9 @@ namespace FocusLock {
         if(Active!=null&&!Active.Trial)StartWatching();
         timer.Tick+=delegate{Tick();};timer.Start();
         Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs e){
-            if(Active!=null&&!exit&&!closed&&!testing){e.Cancel=true;Hide();Balloon("专注仍在进行，双击托盘图标可返回。");}
+            if((Active!=null||QuickEnabled)&&!exit&&!closed&&!testing){
+                e.Cancel=true;Hide();Balloon(Active==null?"悬浮窗仍在运行，可从托盘退出。":"专注仍在进行，双击托盘图标可返回。");
+            }
         };
         Closed+=delegate{Cleanup();};
         StateChanged+=delegate{if(WindowState==WindowState.Minimized&&tray!=null)Hide();};
@@ -85,6 +90,7 @@ namespace FocusLock {
     }
     public void Restore(){
         if(closed)return;
+        FinishStartup();
         if(!IsVisible)Show();
         if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
         Activate();
@@ -92,6 +98,23 @@ namespace FocusLock {
     void InitTray(){
         var menu=new Forms.ContextMenuStrip();
         menu.Items.Add("打开专注台",null,delegate{Restore();});
+        var floating=new Forms.ToolStripMenuItem("悬浮窗");
+        for(int i=0;i<QuickFace.Names.Length;i++){
+            int choice=i;
+            floating.DropDownItems.Add(QuickFace.Names[i],null,delegate{ChooseQuick(choice);});
+        }
+        floating.DropDownOpening+=delegate{
+            for(int i=0;i<QuickFace.Names.Length;i++)
+                ((Forms.ToolStripMenuItem)floating.DropDownItems[i]).Checked=i==(QuickEnabled?state.FloatStyle:0);
+        };
+        floating.DropDownItems.Add(new Forms.ToolStripSeparator());
+        floating.DropDownItems.Add("样式自定义…",null,delegate{
+            Restore();
+            if(overlay==null||settingsOpen)QuickStyles();
+        });
+        menu.Items.Add(floating);
+        var update=menu.Items.Add("检查更新",null,delegate{Restore();CheckUpdates();});
+        menu.Opening+=delegate{update.Enabled=overlay==null||settingsOpen;};
         menu.Items.Add("提前结束",null,delegate{Restore();if(Active!=null)StopDialog();});
         menu.Items.Add("退出 FocusLock",null,delegate{
             Restore();
@@ -108,6 +131,9 @@ namespace FocusLock {
     void Balloon(string text){if(tray!=null)tray.ShowBalloonTip(3000,"FocusLock",text,Forms.ToolTipIcon.Info);}
     public void Cleanup(){
         if(closed)return;closed=true;timer.Stop();watch.Dispose();
+        CancelUpdateCheck();
+        FinishStartup();
+        if(quick!=null)quick.Destroy();
         if(tray!=null){tray.Visible=false;tray.Dispose();tray=null;}
         shield.Destroy();
     }
@@ -161,6 +187,7 @@ namespace FocusLock {
         if(clock!=null)clock.Text=DateTime.Now.ToString("yyyy.MM.dd    HH:mm:ss");
         if(dial!=null)dial.Update(Current,Active);
         if(shield.IsVisible)shield.UpdateTime(Active);
+        if(Active!=null)SyncQuick();
         if(tray!=null)tray.Text=Active==null?"FocusLock":"FocusLock   "+Format(Active.Left);
         if(Active!=null||sec%60==0)RefreshStats();
     }

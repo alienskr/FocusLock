@@ -13,14 +13,18 @@ using Microsoft.Win32;
 namespace FocusLock {
  partial class Dashboard {
     Grid overlay;
+    bool settingsOpen;
     Action waitTick;
     void Dismiss(){
+        CancelUpdateCheck();
+        settingsOpen=false;
         waitTick=null;
         if(overlay==null)return;
         root.Children.Remove(overlay);
         overlay=null;screen.IsEnabled=true;
     }
     Surface Popup(string en,string title,double height,double width=462){
+        FinishStartup();
         Dismiss();
         screen.IsEnabled=false;
         overlay=new Grid{Background=Palette.ColorOf("99161616"),Focusable=true};
@@ -67,14 +71,25 @@ namespace FocusLock {
         Footer(m,yes,delegate{Dismiss();confirm();});
     }
     void Settings(){
-        var m=Popup("SETTINGS","设置",412,516);
-        Info(m,"窗口拦截",82,16);
-        Info(m,"开始专注后，切到受限应用时将遮住并最小化当前窗口。不会关闭进程或屏蔽系统通知。",115);
-        Info(m,"试跑只预览动画。专注中关闭主窗口会收至托盘，可从托盘结束并退出。退出程序或关机后不再拦截。",186);
-        m.Btn("打开本地数据目录",26,274,202,41,delegate{
+        var m=Popup("SETTINGS","设置",486,516);
+        settingsOpen=true;
+        m.T("桌面悬浮窗",26,86,130,16,p.Ink,true);
+        m.T((QuickEnabled?"已显示":"已隐藏")+"    /    "+QuickFace.Names[PreferredStyle],26,115,210,13,p.Muted);
+        m.Btn("样式自定义",236,90,137,42,QuickStyles,p.Ink,p.Panel);
+        m.Btn(QuickEnabled?"隐藏":"显示",381,90,109,42,delegate{
+            Dismiss();ChooseQuick(QuickEnabled?0:PreferredStyle);
+        },QuickEnabled?p.Chip:Palette.Signal,QuickEnabled?p.Ink:Palette.Black);
+        m.Box(26,158,464,1,p.Line);
+        m.T("窗口拦截",26,180,160,16,p.Ink,true);
+        Info(m,"切到受限应用时会遮住窗口并尝试最小化，不会关闭应用或屏蔽通知。试跑只预览动画。",212);
+        Info(m,"专注中或显示悬浮窗时，关闭主窗口会收至托盘。退出程序后停止拦截。",266);
+        m.Box(26,319,464,1,p.Line);
+        m.T("FocusLock",26,340,135,16,p.Ink,true,false,true);
+        m.T("v"+Updates.Current,26,365,138,13,p.Muted,false,false,true);
+        m.Btn("打开本地数据目录",164,340,180,42,delegate{
             Process.Start("explorer.exe","\""+Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"FocusLock")+"\"");
         });
-        m.T("FocusLock  /  v"+typeof(Dashboard).Assembly.GetName().Version.ToString(3),264,282,214,13,p.Muted,false,false,true);
+        m.Btn("检查更新",352,340,138,42,CheckUpdates,p.Ink,p.Panel).ToolTip="从 GitHub 查询最新正式版";
         Footer(m,"完成",Dismiss,false);
     }
     void ModeHelp(){

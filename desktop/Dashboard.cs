@@ -24,7 +24,10 @@ namespace FocusLock {
     static readonly string[] Pages={"专注台","限制清单","专注记录"},English={"CONSOLE","BLOCKLIST","HISTORY"};
     static readonly string[] Tips={"拦截后等待 15 秒，可放行当前窗口一次。","提前结束需等待 60 秒并填写原因。","拦截受限应用，仅允许紧急解锁。"};
     internal void Draw(bool intro,int animate=-1){
+        FinishStartup();
+        if(intro&&SystemParameters.ClientAreaAnimation)startup=new StartupUnlock();
         if(overlay!=null)Dismiss();
+        SyncQuick();
         p=new Palette(state.Dark);
         p.ApplyScrollbars(Application.Current.Resources);
         Background=p.Paper;
@@ -87,6 +90,7 @@ namespace FocusLock {
         lastSecond=0;
         root.Children.Clear();
         root.Children.Add(new Viewbox{Stretch=Stretch.Uniform,Child=screen});
+        if(startup!=null)AttachStartup();
     }
     void SaveDraw(){db.Save();Draw(false);}
     void SetRunningLabel(){

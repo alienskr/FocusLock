@@ -12,6 +12,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using System.Windows.Input;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Interop;
 namespace FocusLock {
  static class Checks {
@@ -136,6 +137,34 @@ namespace FocusLock {
         db.Data.Apps.RemoveRange(appCount,5);
         db.Data.Dark=false;main.page=0;main.Draw(false);Pump(160);
     }
+    static void UpdateChecks(Dashboard main){
+        const string next="{\"tag_name\":\"v0.1.10\",\"assets\":[{\"name\":\"FocusLock-0.1.10-win-x64.zip\",\"state\":\"uploaded\",\"browser_download_url\":\"https://example.invalid/file\"}]}";
+        var newer=Updates.Parse(next);
+        Assert(newer.Version>new Version(0,1,9)&&newer.Download=="https://github.com/alienskr/FocusLock/releases/download/v0.1.10/FocusLock-0.1.10-win-x64.zip","numeric release ordering and fixed repository link");
+        Assert(Updates.Parse("{\"tag_name\":\"v0.2.0\"}").Download==null,"missing archive falls back to release page");
+        foreach(var bad in new[]{"{\"tag_name\":\"v1.0.0\",\"draft\":true}","{\"tag_name\":\"v1.0.0\",\"prerelease\":true}","{\"tag_name\":\"v1.0.0/invalid\"}"}){
+            try{Updates.Parse(bad);throw new Exception("invalid release accepted");}catch(InvalidDataException){}
+        }
+        Assert(true,"drafts, pre-releases and invalid tags ignored");
+        var delayed=new TaskCompletionSource<Updates>();
+        CancellationToken token=CancellationToken.None;
+        main.fetchUpdate=t=>{token=t;return delayed.Task;};
+        Click(main,"设置");Click(main,"检查更新");Click(main,"取消");
+        delayed.SetResult(newer);Pump(100);
+        Assert(token.IsCancellationRequested&&!Find<Button>(main).Any(b=>AutomationProperties.GetName(b)=="下载新版 ZIP"),"cancelled check does not reopen a dialog");
+        main.fetchUpdate=t=>Task.FromResult(newer);
+        Click(main,"设置");Click(main,"检查更新");
+        Assert(Find<Button>(main).Any(b=>AutomationProperties.GetName(b)=="下载新版 ZIP"),"new releases offer download");
+        Snapshot(Find<Surface>(main).First(s=>s.Width==508&&s.Height==278),"update-found",508,278);
+        Click(main,"关闭");
+        main.fetchUpdate=t=>{throw new System.Net.Http.HttpRequestException("offline");};
+        Click(main,"设置");Click(main,"检查更新");
+        main.fetchUpdate=t=>Task.FromResult(Updates.Parse("{\"tag_name\":\"v0.1.6\"}"));
+        Click(main,"重试");
+        Assert(Find<TextBlock>(main).Any(t=>t.Text=="暂无可用更新"),"offline retry offers no downgrade");
+        Click(main,"关闭");
+        main.fetchUpdate=Updates.Fetch;
+    }
     static Process sample;
     public static int Run(){
         File.WriteAllText(log,"");
@@ -143,13 +172,30 @@ namespace FocusLock {
         app.DispatcherUnhandledException+=delegate(object o,DispatcherUnhandledExceptionEventArgs e){Info("ERROR "+e.Exception);e.Handled=true;Environment.Exit(3);};
         string dbFolder=Path.Combine(folder,"db-"+Guid.NewGuid().ToString("N"));
         try{
+            if(Environment.GetCommandLineArgs().Contains("--check-release")){
+                var online=Updates.Fetch(CancellationToken.None).GetAwaiter().GetResult();
+                Info("Latest v"+online.Version+" / "+online.Download);
+                return 0;
+            }
             CompareTitles();
             if(Environment.GetCommandLineArgs().Contains("--titles"))return 0;
             using(var db=new Store(dbFolder)){
                 var main=new Dashboard(db,true);
                 app.MainWindow=main;main.ShowActivated=false;
                 main.Left=-12000;main.Top=-12000;main.WindowStartupLocation=WindowStartupLocation.Manual;
-                main.ShowInTaskbar=false;main.Show();Pump(760);
+                main.ShowInTaskbar=false;main.Show();
+                Assert(Find<StartupUnlock>(main).Any()==SystemParameters.ClientAreaAnimation,"startup follows Windows animation setting");
+                if(SystemParameters.ClientAreaAnimation){
+                    Pump(310);
+                    var opening=Find<StartupUnlock>(main).Single();
+                    Assert(opening.Time>0&&opening.Time<1000,"startup plays over dashboard");
+                    Pump(900);
+                }else Pump(300);
+                Assert(!Find<StartupUnlock>(main).Any()&&db.Data.Running==null,"startup leaves dashboard ready");
+                main.Hide();main.Show();Pump(120);
+                Assert(!Find<StartupUnlock>(main).Any(),"showing dashboard again skips startup");
+                var pose=new StartupUnlock{Width=1280,Height=800,Time=56*1000.0/120};
+                Snapshot(pose,"startup-hex",1280,800);
                 CheckRails(main,db);
                 if(Environment.GetCommandLineArgs().Contains("--rails")){main.Cleanup();main.Close();return 0;}
                 Shot(main,"console");
@@ -204,7 +250,44 @@ namespace FocusLock {
                 db.Data.Apps=new List<Target>{target};
                 db.Data.Plans[0].Files=new List<string>{samplePath};
                 db.Data.Plans[0].Mode=0;
-                main.Draw(false);main.Start(false);
+                main.Draw(false);
+                Assert(main.quick==null,"float is opt-in");
+                Click(main,"设置");
+                Snapshot(Find<Surface>(main).First(s=>s.Width==516&&s.Height==486),"float-settings",516,486);
+                Click(main,"样式自定义");
+                Assert(Find<QuickFace>(main).Count()==3,"all three floating styles previewed");
+                Click(main,"计时中");
+                Click(main,QuickFace.Names[2]);
+                Snapshot(Find<Surface>(main).First(s=>s.Width==742&&s.Height==414),"styles-dark",742,414);
+                Click(main,"取消");
+                Assert(main.quick==null&&db.Data.FloatStyle==0&&db.Data.Running==null,"preview and cancel leave settings and timer alone");
+                db.Data.Dark=false;main.Draw(false);
+                Click(main,"设置");
+                Click(main,"样式自定义");
+                Snapshot(Find<Surface>(main).First(s=>s.Width==742&&s.Height==414),"styles-light",742,414);
+                Click(main,QuickFace.Names[1]);
+                Click(main,"应用并显示");
+                Assert(main.quick.IsVisible&&main.quick.Topmost&&!main.quick.ShowInTaskbar,"topmost strip from settings");
+                main.Hide();
+                main.QuickClick();Pump(220);
+                var started=db.Data.Running;
+                Assert(started!=null&&!started.Trial&&main.watch.Active&&!main.IsVisible,"quick start while dashboard hidden");
+                main.ChooseQuick(2);Pump(200);
+                Assert(main.quick.Width==88&&db.Data.Running==started,"dial switch preserves session");
+                main.QuickClick();Pump(220);
+                Assert(main.IsVisible&&db.Data.Running==started,"running float opens dashboard without restarting");
+                UpdateChecks(main);
+                Assert(main.watch.Active&&db.Data.Running==started,"checking updates keeps focus active");
+                Click(main,"设置");
+                Click(main,"样式自定义");
+                Click(main,QuickFace.Names[3]);
+                Assert(main.quick.Width==88&&db.Data.FloatStyle==2,"preview leaves live dial unchanged");
+                Click(main,"应用样式");
+                Assert(db.Data.FloatStyle==3&&db.Data.Running==started&&main.watch.Active,"style applied without restarting timer");
+                Win.Rect edge;Win.GetWindowRect(new WindowInteropHelper(main.quick).Handle,out edge);
+                Assert(edge.R==System.Windows.Forms.Screen.PrimaryScreen.WorkingArea.Right,"edge tag docks on the right");
+                ((QuickFace)main.quick.Content).Hover(true);Pump(300);
+                Assert(Find<TextBlock>(main.quick).Any(t=>t.Text==plan.Name),"expanded tag shows current plan");
                 sample=Process.Start(new ProcessStartInfo(samplePath){UseShellExecute=false});
                 IntPtr h=IntPtr.Zero;
                 for(int n=0;n<45&&db.Data.Running.Hits==0;n++){
@@ -217,6 +300,7 @@ namespace FocusLock {
                 Assert(db.Data.Running.Hits==1,"one foreground hit");
                 Pump(1100);Assert(Win.IsIconic(h),"target minimized");
                 Assert(main.shield.IsVisible,"shield visible");
+                Assert(!main.quick.IsVisible,"shield hides floating window");
                 Assert(!Find<Button>(main.shield).First(x=>AutomationProperties.GetName(x)=="放行一次").IsEnabled,"soft permit waits");
                 Win.Rect b;Win.GetWindowRect(main.shield.Handle,out b);
                 Info("geometry "+b.L+","+b.T+" to "+b.R+","+b.B);
@@ -226,6 +310,10 @@ namespace FocusLock {
                 main.Hide();
                 Click(main.shield,"关闭锁定页");
                 Assert(!main.shield.IsVisible&&!main.IsVisible,"dismiss without restoring dashboard");
+                Assert(main.quick.IsVisible,"float returns after shield closes");
+                main.quick.Close();Pump(120);
+                Assert(main.quick==null&&db.Data.Running==session,"hiding float leaves timer running");
+                Assert(db.Data.FloatHidden&&db.Data.FloatStyle==3,"hiding keeps the preferred style");
                 Assert(main.watch.Active&&db.Data.Running==session&&Win.IsIconic(h),"session and block persist after close");
                 Assert(main.watch.Permit(),"grant for original sample window");
                 // ShowWindowAsync posts to the sample process. Wait for its restore,
@@ -259,7 +347,36 @@ namespace FocusLock {
                 main.Cleanup();main.Close();
             }
             using(var again=new Store(dbFolder)){
+                Assert(again.Data.FloatHidden&&again.Data.FloatStyle==3,"style and visibility survive relaunch");
+                var reopened=new Dashboard(again,true);
+                app.MainWindow=reopened;reopened.Left=-12000;reopened.Top=-12000;
+                reopened.WindowStartupLocation=WindowStartupLocation.Manual;
+                reopened.ShowInTaskbar=false;reopened.ShowActivated=false;reopened.Show();
+                if(SystemParameters.ClientAreaAnimation){
+                    var key=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(reopened),0,Key.Escape){
+                        RoutedEvent=Keyboard.PreviewKeyDownEvent};
+                    reopened.RaiseEvent(key);
+                    Assert(key.Handled&&!Find<StartupUnlock>(reopened).Any(),"Escape skips startup");
+                }
+                Click(reopened,"设置");Click(reopened,"显示");
+                Assert(reopened.quick.IsVisible&&reopened.quick.Width==174,"show restores the saved edge tag");
+                reopened.Cleanup();reopened.Close();
                 Assert(again.History.Count==4&&again.History[2].Reason=="测试 ' / 中文"&&again.Data.Running==null,"sqlite round trip");
+            }
+            using(var saved=new Store(dbFolder)){
+                var restored=new Dashboard(saved,true);
+                restored.ShowActivated=false;restored.Left=-12000;restored.Top=-12000;
+                restored.WindowStartupLocation=WindowStartupLocation.Manual;
+                restored.ShowInTaskbar=false;restored.Show();
+                if(SystemParameters.ClientAreaAnimation){
+                    Assert(restored.quick==null,"quick window waits for startup");
+                    var opening=Find<StartupUnlock>(restored).Single();
+                    var click=new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Left){RoutedEvent=UIElement.MouseLeftButtonUpEvent};
+                    opening.RaiseEvent(click);
+                    Assert(click.Handled&&!Find<StartupUnlock>(restored).Any()&&saved.Data.Running==null,"skip click consumed");
+                }
+                Assert(restored.quick!=null&&restored.quick.IsVisible&&restored.quick.Width==174,"enabled style returns on startup");
+                restored.Cleanup();restored.Close();
             }
             Info("ALL PASS");return 0;
         }catch(Exception ex){Info("ERROR "+ex);return 1;}
